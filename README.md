@@ -1,4 +1,30 @@
-# Getting Started with Create React App
+# Paint Tool with CosmosDB
+
+This is a React-based paint tool that uses Azure CosmosDB for data persistence. The application allows users to draw shapes (rectangles, circles, lines) and freehand drawings, save them to CosmosDB, and load them later.
+
+## Features
+
+- Drawing tools: Pen, Rectangle, Circle, Line
+- Shape selection and movement
+- Save/Load canvas data to/from Azure CosmosDB
+- Runs on port 3002
+
+## CosmosDB Setup
+
+1. Create an Azure CosmosDB account
+2. Create a database named `PaintToolDB`
+3. Create a container named `Canvases` with partition key `/partitionKey`
+4. Copy `.env.example` to `.env` and update with your CosmosDB credentials:
+
+```
+REACT_APP_COSMOS_ENDPOINT=https://your-account.documents.azure.com:443/
+REACT_APP_COSMOS_KEY=your-cosmos-primary-key
+REACT_APP_COSMOS_DATABASE_ID=PaintToolDB
+REACT_APP_COSMOS_CONTAINER_ID=Canvases
+PORT=7001
+```
+
+## Getting Started
 
 This project was bootstrapped with [Create React App](https://github.com/facebook/create-react-app).
 
@@ -9,7 +35,7 @@ In the project directory, you can run:
 ### `npm start`
 
 Runs the app in the development mode.\
-Open [http://localhost:3000](http://localhost:3000) to view it in your browser.
+Open [http://localhost:3002](http://localhost:3002) to view it in your browser.
 
 The page will reload when you make changes.\
 You may also see any lint errors in the console.
