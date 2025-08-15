@@ -1,4 +1,26 @@
 import React, { useRef, useEffect, useState, MouseEvent } from "react";
+import {
+  Container,
+  Typography,
+  Box,
+  Button,
+  TextField,
+  Paper,
+  ButtonGroup,
+  Slider,
+  Alert,
+  CircularProgress,
+} from '@mui/material';
+import {
+  Brush,
+  RectangleOutlined,
+  RadioButtonUnchecked,
+  Remove,
+  TouchApp,
+  Clear,
+  Save,
+  FileOpen,
+} from '@mui/icons-material';
 import { cosmosService } from './services/cosmosClient.ts';
 
 type DrawMode = "pen" | "rectangle" | "circle" | "line" | "select";
@@ -10,12 +32,13 @@ interface Point {
 
 interface Shape {
   id: string;
-  type: "rectangle" | "circle" | "line";
+  type: "rectangle" | "circle" | "line" | "pen";
   start: Point;
   end: Point;
   color: string;
   lineWidth: number;
   selected?: boolean;
+  points?: Point[]; // For pen strokes
 }
 
 interface PaintCanvasProps {}
@@ -34,6 +57,7 @@ const PaintCanvas: React.FC<PaintCanvasProps> = () => {
   const [canvasId, setCanvasId] = useState<string>("");
   const [isLoading, setIsLoading] = useState<boolean>(false);
   const [message, setMessage] = useState<string>("");
+  const [currentPenStroke, setCurrentPenStroke] = useState<Point[]>([]);
 
   useEffect(() => {
     const canvas = canvasRef.current;
@@ -74,6 +98,8 @@ const PaintCanvas: React.FC<PaintCanvasProps> = () => {
   const drawShape = (context: CanvasRenderingContext2D, shape: Shape): void => {
     context.strokeStyle = shape.color;
     context.lineWidth = shape.lineWidth;
+    context.lineCap = "round";
+    context.lineJoin = "round";
     context.beginPath();
 
     const width = shape.end.x - shape.start.x;
@@ -93,21 +119,49 @@ const PaintCanvas: React.FC<PaintCanvasProps> = () => {
         context.moveTo(shape.start.x, shape.start.y);
         context.lineTo(shape.end.x, shape.end.y);
         break;
+      case "pen":
+        if (shape.points && shape.points.length > 1) {
+          context.moveTo(shape.points[0].x, shape.points[0].y);
+          for (let i = 1; i < shape.points.length; i++) {
+            context.lineTo(shape.points[i].x, shape.points[i].y);
+          }
+        }
+        break;
     }
 
     context.stroke();
 
     if (shape.selected) {
-      context.strokeStyle = "#ff0000";
-      context.lineWidth = 1;
-      context.setLineDash([5, 5]);
-      context.strokeRect(
-        Math.min(shape.start.x, shape.end.x) - 5,
-        Math.min(shape.start.y, shape.end.y) - 5,
-        Math.abs(width) + 10,
-        Math.abs(height) + 10
-      );
-      context.setLineDash([]);
+      if (shape.type === "pen") {
+        // ペンストロークの選択表示（ハイライト）
+        if (shape.points && shape.points.length > 1) {
+          context.strokeStyle = "#ff0000";
+          context.lineWidth = Math.max(shape.lineWidth + 4, 6);
+          context.lineCap = "round";
+          context.lineJoin = "round";
+          context.globalAlpha = 0.3;
+          context.setLineDash([]);
+          context.beginPath();
+          context.moveTo(shape.points[0].x, shape.points[0].y);
+          for (let i = 1; i < shape.points.length; i++) {
+            context.lineTo(shape.points[i].x, shape.points[i].y);
+          }
+          context.stroke();
+          context.globalAlpha = 1.0;
+        }
+      } else {
+        // 他の図形の選択表示
+        context.strokeStyle = "#ff0000";
+        context.lineWidth = 1;
+        context.setLineDash([5, 5]);
+        context.strokeRect(
+          Math.min(shape.start.x, shape.end.x) - 5,
+          Math.min(shape.start.y, shape.end.y) - 5,
+          Math.abs(width) + 10,
+          Math.abs(height) + 10
+        );
+        context.setLineDash([]);
+      }
     }
   };
 
@@ -141,13 +195,7 @@ const PaintCanvas: React.FC<PaintCanvasProps> = () => {
 
     if (drawMode === "pen") {
       setIsDrawing(true);
-      const context = canvas.getContext("2d");
-      if (!context) return;
-
-      context.strokeStyle = currentColor;
-      context.lineWidth = lineWidth;
-      context.beginPath();
-      context.moveTo(x, y);
+      setCurrentPenStroke([point]);
     } else {
       setIsDrawing(true);
       setStartPoint(point);
@@ -164,16 +212,39 @@ const PaintCanvas: React.FC<PaintCanvasProps> = () => {
     const currentPoint = { x, y };
 
     if (isDragging && selectedShape && drawMode === "select") {
-      const newStartX = currentPoint.x - dragOffset.x;
-      const newStartY = currentPoint.y - dragOffset.y;
-      const width = selectedShape.end.x - selectedShape.start.x;
-      const height = selectedShape.end.y - selectedShape.start.y;
+      const deltaX = currentPoint.x - dragOffset.x;
+      const deltaY = currentPoint.y - dragOffset.y;
 
-      const updatedShape = {
-        ...selectedShape,
-        start: { x: newStartX, y: newStartY },
-        end: { x: newStartX + width, y: newStartY + height },
-      };
+      let updatedShape: Shape;
+
+      if (selectedShape.type === "pen") {
+        // ペンストロークの場合は全ての点を移動
+        const originalStart = selectedShape.start;
+        const moveX = deltaX - originalStart.x;
+        const moveY = deltaY - originalStart.y;
+
+        const movedPoints = selectedShape.points?.map(point => ({
+          x: point.x + moveX,
+          y: point.y + moveY
+        })) || [];
+
+        updatedShape = {
+          ...selectedShape,
+          start: { x: deltaX, y: deltaY },
+          end: movedPoints.length > 0 ? movedPoints[movedPoints.length - 1] : selectedShape.end,
+          points: movedPoints,
+        };
+      } else {
+        // 他の図形の場合は従来の処理
+        const width = selectedShape.end.x - selectedShape.start.x;
+        const height = selectedShape.end.y - selectedShape.start.y;
+
+        updatedShape = {
+          ...selectedShape,
+          start: { x: deltaX, y: deltaY },
+          end: { x: deltaX + width, y: deltaY + height },
+        };
+      }
 
       setShapes((prev) =>
         prev.map((s) => (s.id === selectedShape.id ? updatedShape : s))
@@ -185,11 +256,20 @@ const PaintCanvas: React.FC<PaintCanvasProps> = () => {
     if (!isDrawing) return;
 
     if (drawMode === "pen") {
+      setCurrentPenStroke(prev => [...prev, currentPoint]);
+      
+      // Draw the current stroke in real-time
       const context = canvas.getContext("2d");
-      if (!context) return;
-
-      context.lineTo(x, y);
-      context.stroke();
+      if (context && currentPenStroke.length > 0) {
+        context.strokeStyle = currentColor;
+        context.lineWidth = lineWidth;
+        context.lineCap = "round";
+        context.lineJoin = "round";
+        context.beginPath();
+        context.moveTo(currentPenStroke[currentPenStroke.length - 1].x, currentPenStroke[currentPenStroke.length - 1].y);
+        context.lineTo(currentPoint.x, currentPoint.y);
+        context.stroke();
+      }
     } else if (startPoint) {
       redrawCanvas();
 
@@ -221,7 +301,21 @@ const PaintCanvas: React.FC<PaintCanvasProps> = () => {
 
     if (!isDrawing) return;
 
-    if (drawMode !== "pen" && startPoint && e) {
+    if (drawMode === "pen" && currentPenStroke.length > 0) {
+      // Save pen stroke as a shape
+      const penShape: Shape = {
+        id: Date.now().toString(),
+        type: "pen",
+        start: currentPenStroke[0],
+        end: currentPenStroke[currentPenStroke.length - 1],
+        color: currentColor,
+        lineWidth: lineWidth,
+        points: [...currentPenStroke],
+      };
+
+      setShapes((prev) => [...prev, penShape]);
+      setCurrentPenStroke([]);
+    } else if (drawMode !== "pen" && startPoint && e) {
       const canvas = canvasRef.current;
       if (!canvas) return;
 
@@ -250,21 +344,78 @@ const PaintCanvas: React.FC<PaintCanvasProps> = () => {
   const getShapeAtPoint = (point: Point): Shape | null => {
     for (let i = shapes.length - 1; i >= 0; i--) {
       const shape = shapes[i];
-      const minX = Math.min(shape.start.x, shape.end.x);
-      const maxX = Math.max(shape.start.x, shape.end.x);
-      const minY = Math.min(shape.start.y, shape.end.y);
-      const maxY = Math.max(shape.start.y, shape.end.y);
 
-      if (
-        point.x >= minX &&
-        point.x <= maxX &&
-        point.y >= minY &&
-        point.y <= maxY
-      ) {
-        return shape;
+      if (shape.type === "pen") {
+        // ペンストロークの場合は線に近い点をチェック
+        if (shape.points && isPointNearPenStroke(point, shape.points, shape.lineWidth)) {
+          return shape;
+        }
+      } else {
+        // 矩形、円、直線の場合は従来の判定
+        const minX = Math.min(shape.start.x, shape.end.x);
+        const maxX = Math.max(shape.start.x, shape.end.x);
+        const minY = Math.min(shape.start.y, shape.end.y);
+        const maxY = Math.max(shape.start.y, shape.end.y);
+
+        if (
+          point.x >= minX &&
+          point.x <= maxX &&
+          point.y >= minY &&
+          point.y <= maxY
+        ) {
+          return shape;
+        }
       }
     }
     return null;
+  };
+
+  const isPointNearPenStroke = (point: Point, strokePoints: Point[], lineWidth: number): boolean => {
+    const threshold = Math.max(lineWidth / 2 + 5, 10); // 最小10pxの判定範囲
+
+    for (let i = 0; i < strokePoints.length - 1; i++) {
+      const p1 = strokePoints[i];
+      const p2 = strokePoints[i + 1];
+      
+      const distance = distanceFromPointToLineSegment(point, p1, p2);
+      if (distance <= threshold) {
+        return true;
+      }
+    }
+    return false;
+  };
+
+  const distanceFromPointToLineSegment = (point: Point, p1: Point, p2: Point): number => {
+    const A = point.x - p1.x;
+    const B = point.y - p1.y;
+    const C = p2.x - p1.x;
+    const D = p2.y - p1.y;
+
+    const dot = A * C + B * D;
+    const lenSq = C * C + D * D;
+    
+    if (lenSq === 0) {
+      // p1とp2が同じ点の場合
+      return Math.sqrt(A * A + B * B);
+    }
+
+    let param = dot / lenSq;
+
+    let xx, yy;
+    if (param < 0) {
+      xx = p1.x;
+      yy = p1.y;
+    } else if (param > 1) {
+      xx = p2.x;
+      yy = p2.y;
+    } else {
+      xx = p1.x + param * C;
+      yy = p1.y + param * D;
+    }
+
+    const dx = point.x - xx;
+    const dy = point.y - yy;
+    return Math.sqrt(dx * dx + dy * dy);
   };
 
   const saveShapes = async (): Promise<void> => {
@@ -344,160 +495,133 @@ const PaintCanvas: React.FC<PaintCanvasProps> = () => {
     setCurrentColor(e.target.value);
   };
 
-  const handleLineWidthChange = (
-    e: React.ChangeEvent<HTMLInputElement>
-  ): void => {
-    setLineWidth(parseInt(e.target.value));
-  };
 
   return (
-    <div style={{ textAlign: "center", padding: "20px" }}>
-      <h1>ペイントツール</h1>
+    <Container maxWidth="lg" sx={{ py: 4 }}>
+      <Typography variant="h1" component="h1" align="center" gutterBottom>
+        ペイントツール
+      </Typography>
 
-      <div style={{ marginBottom: "20px" }}>
-        <div style={{ marginBottom: "10px" }}>
-          <label style={{ marginRight: "10px" }}>ツール:</label>
-          {(["pen", "rectangle", "circle", "line", "select"] as DrawMode[]).map(
-            (mode) => (
-              <button
-                key={mode}
-                onClick={() => setDrawMode(mode)}
-                style={{
-                  marginRight: "5px",
-                  padding: "5px 10px",
-                  backgroundColor: drawMode === mode ? "#007bff" : "#f8f9fa",
-                  color: drawMode === mode ? "white" : "#333",
-                  border: "1px solid #ccc",
-                  borderRadius: "3px",
-                  cursor: "pointer",
-                }}
-              >
-                {mode === "pen"
-                  ? "ペン"
-                  : mode === "rectangle"
-                  ? "矩形"
-                  : mode === "circle"
-                  ? "円"
-                  : mode === "line"
-                  ? "直線"
-                  : "選択"}
-              </button>
-            )
-          )}
-        </div>
+      <Paper sx={{ p: 3, mb: 3 }}>
+        <Box sx={{ mb: 3 }}>
+          <Typography variant="h6" component="label" sx={{ mb: 2, display: 'block' }}>
+            ツール:
+          </Typography>
+          <ButtonGroup variant="contained" size="medium" sx={{ mb: 2 }}>
+            <Button
+              startIcon={<Brush />}
+              onClick={() => setDrawMode("pen")}
+              variant={drawMode === "pen" ? "contained" : "outlined"}
+            >
+              ペン
+            </Button>
+            <Button
+              startIcon={<RectangleOutlined />}
+              onClick={() => setDrawMode("rectangle")}
+              variant={drawMode === "rectangle" ? "contained" : "outlined"}
+            >
+              矩形
+            </Button>
+            <Button
+              startIcon={<RadioButtonUnchecked />}
+              onClick={() => setDrawMode("circle")}
+              variant={drawMode === "circle" ? "contained" : "outlined"}
+            >
+              円
+            </Button>
+            <Button
+              startIcon={<Remove />}
+              onClick={() => setDrawMode("line")}
+              variant={drawMode === "line" ? "contained" : "outlined"}
+            >
+              直線
+            </Button>
+            <Button
+              startIcon={<TouchApp />}
+              onClick={() => setDrawMode("select")}
+              variant={drawMode === "select" ? "contained" : "outlined"}
+            >
+              選択
+            </Button>
+          </ButtonGroup>
+        </Box>
 
-        <label style={{ marginRight: "10px" }}>
-          色:
-          <input
-            type="color"
-            value={currentColor}
-            onChange={handleColorChange}
-            style={{ marginLeft: "5px" }}
-          />
-        </label>
+        <Box sx={{ display: 'flex', alignItems: 'center', gap: 3, flexWrap: 'wrap' }}>
+          <Box>
+            <Typography component="label" sx={{ mr: 1 }}>色:</Typography>
+            <input
+              type="color"
+              value={currentColor}
+              onChange={handleColorChange}
+              style={{ width: 50, height: 40, border: 'none', borderRadius: 8, cursor: 'pointer' }}
+            />
+          </Box>
 
-        <label style={{ marginRight: "10px" }}>
-          太さ:
-          <input
-            type="range"
-            min="1"
-            max="20"
-            value={lineWidth}
-            onChange={handleLineWidthChange}
-            style={{ marginLeft: "5px" }}
-          />
-          <span style={{ marginLeft: "5px" }}>{lineWidth}px</span>
-        </label>
+          <Box sx={{ minWidth: 200 }}>
+            <Typography component="label" sx={{ mb: 1, display: 'block' }}>太さ: {lineWidth}px</Typography>
+            <Slider
+              value={lineWidth}
+              onChange={(_, value) => setLineWidth(value as number)}
+              min={1}
+              max={20}
+              step={1}
+              valueLabelDisplay="auto"
+            />
+          </Box>
 
-        <button
-          onClick={clearCanvas}
-          style={{
-            marginLeft: "10px",
-            padding: "5px 10px",
-            backgroundColor: "#ff4444",
-            color: "white",
-            border: "none",
-            borderRadius: "3px",
-            cursor: "pointer",
-          }}
-        >
-          クリア
-        </button>
-      </div>
+          <Button
+            variant="contained"
+            color="error"
+            startIcon={<Clear />}
+            onClick={clearCanvas}
+          >
+            クリア
+          </Button>
+        </Box>
+      </Paper>
 
-      <div style={{ marginBottom: "20px" }}>
-        <label style={{ marginRight: "10px" }}>
-          キャンバスID:
-          <input
-            type="text"
+      <Paper sx={{ p: 3, mb: 3 }}>
+        <Box sx={{ display: 'flex', alignItems: 'center', gap: 2, flexWrap: 'wrap', mb: 2 }}>
+          <TextField
+            label="キャンバスID"
             value={canvasId}
             onChange={(e) => setCanvasId(e.target.value)}
             placeholder="読み込み用ID（保存時は自動生成）"
-            style={{
-              marginLeft: "5px",
-              padding: "5px",
-              width: "300px",
-              border: "1px solid #ccc",
-              borderRadius: "3px",
-            }}
+            sx={{ minWidth: 300 }}
+            size="small"
           />
-        </label>
 
-        <button
-          onClick={saveShapes}
-          disabled={isLoading}
-          style={{
-            marginLeft: "10px",
-            padding: "5px 15px",
-            backgroundColor: isLoading ? "#ccc" : "#28a745",
-            color: "white",
-            border: "none",
-            borderRadius: "3px",
-            cursor: isLoading ? "not-allowed" : "pointer",
-          }}
-        >
-          {isLoading ? "保存中..." : "保存"}
-        </button>
+          <Button
+            variant="contained"
+            color="success"
+            startIcon={isLoading ? <CircularProgress size={16} color="inherit" /> : <Save />}
+            onClick={saveShapes}
+            disabled={isLoading}
+          >
+            {isLoading ? "保存中..." : "保存"}
+          </Button>
 
-        <button
-          onClick={() => loadShapes()}
-          disabled={isLoading || !canvasId}
-          style={{
-            marginLeft: "5px",
-            padding: "5px 15px",
-            backgroundColor: isLoading || !canvasId ? "#ccc" : "#007bff",
-            color: "white",
-            border: "none",
-            borderRadius: "3px",
-            cursor: isLoading || !canvasId ? "not-allowed" : "pointer",
-          }}
-        >
-          {isLoading ? "読み込み中..." : "読み込み"}
-        </button>
+          <Button
+            variant="contained"
+            startIcon={isLoading ? <CircularProgress size={16} color="inherit" /> : <FileOpen />}
+            onClick={() => loadShapes()}
+            disabled={isLoading || !canvasId}
+          >
+            {isLoading ? "読み込み中..." : "読み込み"}
+          </Button>
+        </Box>
 
         {message && (
-          <div
-            style={{
-              marginLeft: "10px",
-              display: "inline-block",
-              padding: "5px 10px",
-              backgroundColor: message.includes("エラー")
-                ? "#f8d7da"
-                : "#d4edda",
-              color: message.includes("エラー") ? "#721c24" : "#155724",
-              border: `1px solid ${
-                message.includes("エラー") ? "#f5c6cb" : "#c3e6cb"
-              }`,
-              borderRadius: "3px",
-              fontSize: "14px",
-            }}
+          <Alert
+            severity={message.includes("エラー") ? "error" : "success"}
+            sx={{ mb: 2 }}
           >
             {message}
-          </div>
+          </Alert>
         )}
-      </div>
+      </Paper>
 
-      <div style={{ marginBottom: "10px", fontSize: "14px", color: "#666" }}>
+      <Typography variant="body2" color="text.secondary" align="center" sx={{ mb: 2 }}>
         図形数: {shapes.length}個 | 選択中のツール:{" "}
         {drawMode === "pen"
           ? "ペン"
@@ -508,21 +632,25 @@ const PaintCanvas: React.FC<PaintCanvasProps> = () => {
           : drawMode === "line"
           ? "直線"
           : "選択"}
-      </div>
+      </Typography>
 
-      <canvas
-        ref={canvasRef}
-        onMouseDown={startDrawing}
-        onMouseMove={draw}
-        onMouseUp={(e) => stopDrawing(e)}
-        onMouseOut={() => stopDrawing()}
-        style={{
-          border: "2px solid #333",
-          cursor: drawMode === "select" ? "default" : "crosshair",
-          backgroundColor: "white",
-        }}
-      />
-    </div>
+      <Box sx={{ display: 'flex', justifyContent: 'center' }}>
+        <canvas
+          ref={canvasRef}
+          onMouseDown={startDrawing}
+          onMouseMove={draw}
+          onMouseUp={(e) => stopDrawing(e)}
+          onMouseOut={() => stopDrawing()}
+          style={{
+            border: "2px solid #1976d2",
+            borderRadius: "12px",
+            cursor: drawMode === "select" ? "default" : "crosshair",
+            backgroundColor: "white",
+            boxShadow: "0 4px 12px rgba(25, 118, 210, 0.15)",
+          }}
+        />
+      </Box>
+    </Container>
   );
 };
 
